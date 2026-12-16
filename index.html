@@ -52,7 +52,7 @@
   #app { flex: 1; min-height: 0; }
   #app > * { height: 100%; }
   .start { max-width: 560px; margin: 0 auto; padding: 48px 16px; line-height: 1.5; }
-  .start h1 { font-size: 22px; font-weight: 600; margin: 0 0 8px; color: var(--dsw-alias-brand-primary); }
+  .start h1 { font-size: 22px; font-weight: 600; margin: 0 0 8px; color: var(--dsw-alias-brand-primary); overflow-wrap: anywhere; }
   .start p { color: var(--dsw-alias-label-secondary); margin: 0 0 20px; }
   .start .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 20px; }
   .start button.primary, .start button.secondary { font: inherit; font-size: 14px; padding: 9px 16px; border-radius: 8px; cursor: pointer; }
@@ -321,8 +321,27 @@
       }
     })
   }
-  const remember = value => idb('readwrite', s => s.put(value, 'last')).catch(() => {})
-  const recall = () => idb('readonly', s => s.get('last')).catch(() => undefined)
+  const sameName = s => s.normalize('NFC') // macOS can hand back accents decomposed
+  const folderKey = name => 'folder:' + sameName(name)
+  const remember = value => idb('readwrite', s => {
+    if (value.kind === 'dir') s.put(value.dir, folderKey(value.dir.name))
+    return s.put(value, 'last')
+  }).catch(() => {})
+  const recall = (key = 'last') => idb('readonly', s => s.get(key)).catch(() => undefined)
+
+  // ------------------------------------------------------------- links to boards
+  // #folder=slice-design&file=board.canvas. Anyone can write a link, so these are
+  // untrusted: a plain folder name, and a .canvas path that stays inside it.
+  // Returns undefined when the address names no board, null when it names a bad one.
+  function linkedBoard() {
+    const q = new URLSearchParams(location.hash.slice(1))
+    if (!q.has('folder') && !q.has('file')) return undefined
+    const folder = q.get('folder') || '', file = q.get('file') || ''
+    // Control and text-direction characters can make a name read as another one.
+    const plain = part => part && part !== '.' && part !== '..' && !/[\\/:\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069]/.test(part)
+    return plain(folder) && file.split('/').every(plain) && /\.canvas$/i.test(file) ? { folder, file } : null
+  }
+  const dropLink = () => { if (location.hash) history.replaceState(null, '', location.pathname + location.search) }
 
   // ------------------------------------------------------------------- screens
   const nameEl = document.getElementById('name')
@@ -335,7 +354,7 @@
     toolsEl.innerHTML = ''
     if (withChange) {
       const b = document.createElement('button')
-      b.className = 'link'; b.textContent = 'Open another'; b.onclick = () => { source = null; if (root) { root.unmount(); root = null } startScreen() }
+      b.className = 'link'; b.textContent = 'Open another'; b.onclick = () => { dropLink(); source = null; if (root) { root.unmount(); root = null } startScreen() }
       toolsEl.appendChild(b)
     }
     document.title = title === 'Claude Canvas' ? title : title.replace(/\.canvas$/, '') + ' · Claude Canvas'
@@ -450,6 +469,44 @@
     }
   }
 
+  // Nothing is read or written until the person clicks: the folder comes from the
+  // browser's picker the first time, and from the remembered handle after that.
+  async function linkScreen(link, error, pickAgain) {
+    const { folder, file } = link
+    const known = pickAgain ? undefined : await recall(folderKey(folder))
+    setHeader('Claude Canvas', '', false)
+    const el = screen(
+      '<h1>Open ' + esc(file) + ' from ' + esc(folder) + ' on this computer?</h1>' +
+      (known ? '<p>This page remembers a folder named <code>' + esc(folder) + '</code>. Your browser may ask you to allow access to it again.</p>'
+        : '<p>Your browser will ask for the folder. Pick <code>' + esc(folder) + '</code> and the board opens. This page remembers the folder for next time.</p>') +
+      '<div class="actions"><button class="primary" data-open>' + (known ? 'Open ' + esc(file) : 'Pick ' + esc(folder) + ' and open') + '</button>' +
+      (known ? '<button class="secondary" data-pick>Pick a different folder</button>' : '') + '</div>' +
+      (error ? '<p class="error" role="alert">' + esc(error) + '</p>' : '') +
+      '<p class="note"><button class="link" data-back>Open something else</button></p>')
+    const open = async remembered => {
+      try {
+        const dir = remembered || await showDirectoryPicker({ id: 'claude-canvas', mode: 'readwrite' })
+        if (sameName(dir.name) !== sameName(folder)) return linkScreen(link, 'You picked ' + dir.name + ', but this link is for a folder named ' + folder + '. Pick again.', true)
+        if (!(await ensurePermission(dir, true))) return linkScreen(link, 'Permission was not granted.', !remembered)
+        const next = { kind: 'dir', dir, rel: file }
+        try { await handleAtFor(next) } catch (_e) { return linkScreen(link, 'There is no ' + file + ' in that ' + folder + ' folder. Pick again.', true) }
+        await openSource(next)
+      } catch (e) { if (!e || e.name !== 'AbortError') linkScreen(link, (e && e.message) || String(e), !remembered) }
+    }
+    el.querySelector('[data-open]').onclick = () => open(known)
+    if (known) el.querySelector('[data-pick]').onclick = () => open()
+    el.querySelector('[data-back]').onclick = () => { dropLink(); startScreen() }
+  }
+
+  function start() {
+    const link = linkedBoard()
+    if (link === undefined || !window.showDirectoryPicker) return startScreen()
+    if (link === null) return startScreen('This link can\'t be opened. A link needs a folder name and a .canvas file inside that folder, with no full path and no "..".')
+    linkScreen(link)
+  }
+  // Pasting a link into a tab that is already open changes the address without a reload.
+  window.addEventListener('hashchange', () => { if (linkedBoard() !== undefined) start() })
+
   async function handleAtFor(s) {
     const prev = source; source = s
     try { await handleAt(canvasPath()) } finally { source = prev }
@@ -458,7 +515,7 @@
   // For scripted tests: open a handle without a picker (e.g. from navigator.storage).
   window.claudeCanvas = { open: openSource }
 
-  startScreen()
+  start()
 })()
 </script>
 <script src="dsh/client.js"></script>

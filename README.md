@@ -15,6 +15,22 @@ You drag, resize, connect and color cards in the page. Claude Code reads and edi
 
 The page remembers the last board. After a browser restart, **Reopen** asks for permission again.
 
+## Link to a board
+
+A link can name the board to open:
+
+```
+https://pierre-mike.github.io/claude-canvas/#folder=slice-design&file=board.canvas
+```
+
+- `folder` is the name of the folder, not its path.
+- `file` is the path of the `.canvas` file inside that folder, for example `boards/plan.canvas`.
+- Encode special characters the way `encodeURIComponent` does: a space is `%20` and a plus sign is `%2B`.
+
+The page names the board and waits for your click before it reads anything. The first time, you pick the folder and the board opens. After that, the page remembers the folder and the browser may ask you to allow access again. If you have two folders with the same name, the page remembers the one you opened last, and **Pick a different folder** switches.
+
+The names come after `#`, so the browser doesn't send them to the web server.
+
 ## The skill
 
 `skill/canvas-page/SKILL.md` teaches Claude how to work with the page: how to start a session, the JSON Canvas format, and layout habits. Install it for yourself:
