@@ -49,6 +49,14 @@
   button.link { background: none; border: 1px solid var(--dsw-alias-border-l2); color: inherit; font: inherit; font-size: 12px;
     padding: 3px 10px; border-radius: 6px; cursor: pointer; }
   button.link:hover { border-color: var(--dsw-alias-brand-primary); }
+  #update { max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; padding: 3px 10px;
+    border-radius: 6px; border: 1px solid var(--dsw-alias-border-l2); color: var(--dsw-alias-label-secondary); transition: background 1s, color 1s; }
+  #update[hidden] { display: none; }
+  #update.fresh { background: #ffd60a; border-color: #ffd60a; color: #1d2130; font-weight: 600; }
+  @media (prefers-reduced-motion: no-preference) {
+    header.flash { animation: flash .6s ease-in-out 3; }
+    @keyframes flash { 50% { background: #ffd60a; } }
+  }
   #app { flex: 1; min-height: 0; }
   #app > * { height: 100%; }
   .start { max-width: 560px; margin: 0 auto; padding: 48px 16px; line-height: 1.5; }
@@ -74,7 +82,7 @@
 <script src="vendor/react-dom.js"></script>
 </head>
 <body>
-<header><span class="dot"></span><strong id="name">Claude Canvas</strong><span class="where" id="where"></span><span id="tools"></span></header>
+<header><span class="dot"></span><strong id="name">Claude Canvas</strong><span class="where" id="where"></span><span id="update" role="status" hidden></span><span id="tools"></span></header>
 <div id="app"><div class="start">Loading…</div></div>
 <script>
 /*
@@ -148,6 +156,72 @@
     return undefined
   }
 
+  // ------------------------------------------------- telling the person about updates
+  // The board as this page last read or saved it. A read that differs came from outside.
+  let seen
+  let fade
+  const headerEl = document.querySelector('header')
+  const updateEl = document.getElementById('update')
+
+  function cardName(node) {
+    const raw = node.text || node.label || node.file || node.url || 'a card'
+    return String(raw).split('\n').map(l => l.replace(/^[\s#>*-]+|[*`]/g, '').trim()).find(Boolean) || 'a card'
+  }
+
+  function changesBetween(before, after) {
+    const diff = key => {
+      const index = doc => new Map((doc[key] || []).map(item => [item.id, item]))
+      const a = index(before), b = index(after)
+      return {
+        added: [...b.values()].filter(i => !a.has(i.id)),
+        changed: [...b.values()].filter(i => a.has(i.id) && JSON.stringify(a.get(i.id)) !== JSON.stringify(i)),
+        removed: [...a.values()].filter(i => !b.has(i.id)),
+      }
+    }
+    return { cards: diff('nodes'), links: diff('edges') }
+  }
+
+  function noticeUpdate(text) {
+    const before = seen
+    seen = text
+    if (before === undefined || before === text) return
+    let found
+    try { found = changesBetween(JSON.parse(before), JSON.parse(text)) } catch (_e) { return }
+    const parts = []
+    for (const [kind, one] of [['cards', 'card'], ['links', 'line']]) {
+      for (const what of ['added', 'changed', 'removed']) {
+        const n = found[kind][what].length
+        if (n) parts.push(n + ' ' + one + (n > 1 ? 's' : '') + ' ' + what)
+      }
+    }
+    if (!parts.length) return
+    const { added, changed, removed } = found.cards
+    const names = [...changed, ...added, ...removed].map(cardName)
+    const message = parts.join(', ') + (names.length ? ': ' + names.slice(0, 3).join(', ') + (names.length > 3 ? ' and ' + (names.length - 3) + ' more' : '') : '')
+    showUpdate(message, [...changed, ...added].map(n => n.id))
+  }
+
+  function showUpdate(message, ids) {
+    const time = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    updateEl.hidden = false
+    updateEl.textContent = 'Update received · ' + message
+    updateEl.title = time + ' · ' + message
+    updateEl.classList.add('fresh')
+    headerEl.classList.remove('flash'); void headerEl.offsetWidth; headerEl.classList.add('flash')
+    clearTimeout(fade)
+    fade = setTimeout(() => { updateEl.classList.remove('fresh'); updateEl.textContent = 'Updated ' + time + ' · ' + message }, 10000)
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    // Wait for the board to draw the new version, then point at the cards.
+    setTimeout(() => {
+      for (const id of ids) {
+        const card = app.querySelector('[data-node-id="' + CSS.escape(id) + '"] .oc-node-container')
+        if (card) card.animate([{ boxShadow: '0 0 0 0 #ffd60a' }, { boxShadow: '0 0 0 10px #ffd60a' }, { boxShadow: '0 0 0 0 #ffd60a' }], { duration: 900, iterations: 3 })
+      }
+    }, 300)
+  }
+
+  function clearUpdate() { seen = undefined; clearTimeout(fade); updateEl.hidden = true; updateEl.classList.remove('fresh'); headerEl.classList.remove('flash') }
+
   // ------------------------------------------------- the bundle's server routes
   const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   const realFetch = window.fetch.bind(window)
@@ -155,16 +229,23 @@
   async function route(name, url, init) {
     const q = url.searchParams
     if (name === 'read') {
-      return new Response(await (await (await handleAt(q.get('path'))).getFile()).text(), { headers: { 'content-type': 'application/json' } })
+      const path = q.get('path')
+      const text = await (await (await handleAt(path)).getFile()).text()
+      if (path === canvasPath()) noticeUpdate(text)
+      return new Response(text, { headers: { 'content-type': 'application/json' } })
     }
     if (name === 'save') {
       const body = JSON.parse(init && init.body || '{}')
       const rejection = canvasRejection(body.text)
       if (rejection) return json(422, { code: 'invalid-canvas', message: rejection })
       const handle = await handleAt(body.path)
-      const writable = await handle.createWritable()
-      await writable.write(body.text)
-      await writable.close()
+      const before = seen
+      if (body.path === canvasPath()) seen = body.text // set first, so reading our own save is never an update
+      try {
+        const writable = await handle.createWritable()
+        await writable.write(body.text)
+        await writable.close()
+      } catch (e) { seen = before; throw e }
       const file = await handle.getFile()
       return json(200, { path: body.path, bytes: file.size, mtimeMs: file.lastModified })
     }
@@ -330,8 +411,10 @@
   const recall = (key = 'last') => idb('readonly', s => s.get(key)).catch(() => undefined)
 
   // ------------------------------------------------------------- links to boards
-  // #folder=slice-design&file=board.canvas. Anyone can write a link, so these are
-  // untrusted: a plain folder name, and a .canvas path that stays inside it.
+  // #folder=~/Github/slice-design&file=board.canvas. Anyone can write a link, so these
+  // are untrusted: a folder name, or its path from the home folder, and a .canvas path
+  // that stays inside it. A page can't see or jump to a path, so the path is only shown
+  // to help the person find the folder. Only the folder's name is checked.
   // Returns undefined when the address names no board, null when it names a bad one.
   function linkedBoard() {
     const q = new URLSearchParams(location.hash.slice(1))
@@ -339,7 +422,9 @@
     const folder = q.get('folder') || '', file = q.get('file') || ''
     // Control and text-direction characters can make a name read as another one.
     const plain = part => part && part !== '.' && part !== '..' && !/[\\/:\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069]/.test(part)
-    return plain(folder) && file.split('/').every(plain) && /\.canvas$/i.test(file) ? { folder, file } : null
+    const steps = folder.startsWith('~/') ? folder.slice(2).split('/') : [folder]
+    if (!steps.every(plain) || !file.split('/').every(plain) || !/\.canvas$/i.test(file)) return null
+    return { folder: steps[steps.length - 1], file, path: folder.startsWith('~/') ? folder : undefined, steps }
   }
   const dropLink = () => { if (location.hash) history.replaceState(null, '', location.pathname + location.search) }
 
@@ -362,12 +447,14 @@
 
   function screen(html) {
     if (root) { root.unmount(); root = null }
+    clearUpdate()
     app.innerHTML = '<div class="start">' + html + '</div>'
     return app.firstChild
   }
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
 
   async function openSource(next) {
+    clearUpdate()
     source = next
     await bundleLoaded
     const path = canvasPath()
@@ -472,13 +559,16 @@
   // Nothing is read or written until the person clicks: the folder comes from the
   // browser's picker the first time, and from the remembered handle after that.
   async function linkScreen(link, error, pickAgain) {
-    const { folder, file } = link
+    const { folder, file, path, steps } = link
+    const mac = /Mac/.test(navigator.platform)
+    const where = path ? '<p>Find it here: <strong>' + ['Home folder', ...steps].map(esc).join(' › ') + '</strong><br><code>' + esc(path) + '</code> <button class="link" data-copy>Copy path</button></p>' +
+      (mac ? '<p>Quickest way: copy the path, click the button below, press <strong>⌘ Shift G</strong>, paste, then press Return.</p>' : '') : ''
     const known = pickAgain ? undefined : await recall(folderKey(folder))
     setHeader('Claude Canvas', '', false)
     const el = screen(
       '<h1>Open ' + esc(file) + ' from ' + esc(folder) + ' on this computer?</h1>' +
       (known ? '<p>This page remembers a folder named <code>' + esc(folder) + '</code>. Your browser may ask you to allow access to it again.</p>'
-        : '<p>Your browser will ask for the folder. Pick <code>' + esc(folder) + '</code> and the board opens. This page remembers the folder for next time.</p>') +
+        : '<p>Your browser will ask for the folder. Pick <code>' + esc(folder) + '</code> and the board opens. This page remembers the folder for next time.</p>' + where) +
       '<div class="actions"><button class="primary" data-open>' + (known ? 'Open ' + esc(file) : 'Pick ' + esc(folder) + ' and open') + '</button>' +
       (known ? '<button class="secondary" data-pick>Pick a different folder</button>' : '') + '</div>' +
       (error ? '<p class="error" role="alert">' + esc(error) + '</p>' : '') +
@@ -494,6 +584,10 @@
       } catch (e) { if (!e || e.name !== 'AbortError') linkScreen(link, (e && e.message) || String(e), !remembered) }
     }
     el.querySelector('[data-open]').onclick = () => open(known)
+    const copy = el.querySelector('[data-copy]')
+    if (copy) copy.onclick = async () => {
+      try { await navigator.clipboard.writeText(path); copy.textContent = 'Copied' } catch (_e) { copy.textContent = 'Could not copy' }
+    }
     if (known) el.querySelector('[data-pick]').onclick = () => open()
     el.querySelector('[data-back]').onclick = () => { dropLink(); startScreen() }
   }
@@ -501,7 +595,7 @@
   function start() {
     const link = linkedBoard()
     if (link === undefined || !window.showDirectoryPicker) return startScreen()
-    if (link === null) return startScreen('This link can\'t be opened. A link needs a folder name and a .canvas file inside that folder, with no full path and no "..".')
+    if (link === null) return startScreen('This link can\'t be opened. A link needs a folder, as a name or a path that starts with ~/, and a .canvas file inside it, with no "..".')
     linkScreen(link)
   }
   // Pasting a link into a tab that is already open changes the address without a reload.

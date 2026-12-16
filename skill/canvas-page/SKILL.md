@@ -7,15 +7,15 @@ description: Design together on a JSON Canvas (.canvas, Obsidian Canvas) board. 
 
 The person and Claude share one `.canvas` file on this computer.
 
-- **The person** opens https://pierre-mike.github.io/claude-canvas/ in Chrome or Edge, picks the folder that holds the file (or the file itself), and drags, resizes, connects and colors cards. Each change saves to disk within half a second.
-- **Claude** reads and edits that same file with Read, Edit and Write. The page checks the file every 700ms and redraws with Claude's changes.
+- **The person** opens the board's link in Chrome or Edge, picks the folder that holds the file the first time, and drags, resizes, connects and colors cards. Each change saves to disk within half a second.
+- **Claude** reads and edits that same file with Read, Edit and Write. The page checks the file every 700ms and redraws with Claude's changes. Its top bar flashes yellow and names the cards that changed.
 
 Nothing is uploaded: the page is static and reads the file through the browser's file access feature.
 
 ## Start a session
 
 1. If you don't know which file you're working on, ask for its path. If the person has no board yet, create one, for example `board.canvas` in the current folder, holding `{"nodes": [], "edges": []}`.
-2. Give them the link and one line: "Open https://pierre-mike.github.io/claude-canvas/, choose **Open a folder**, pick `<folder>`, then `<file>`." If cards embed other files (notes, images), they should open the folder, not the file.
+2. Give them a link that opens the board directly: `https://pierre-mike.github.io/claude-canvas/#folder=<folder>&file=<file>`. `<folder>` is the folder's path from the home folder, starting with `~/`, for example `~/Github/slice-design`. `<file>` is the path of the `.canvas` file inside it. Encode both as `encodeURIComponent` does, but keep `~` and `/`. For a folder outside the home folder, use only the folder's name. Always write the full path next to the link, starting from the home folder, because the browser can't jump to the folder by itself: "Open this link in Chrome or Edge and click the button. The first time, pick `~/Github/slice-design` (on a Mac, press Command + Shift + G and paste that path). After that, the page remembers the folder." If cards embed other files (notes, images), use the folder that holds those too. Give the link every time you create a board.
 3. From then on, "the canvas" or "the board" means that file.
 
 ## Edit the file

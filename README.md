@@ -20,10 +20,10 @@ The page remembers the last board. After a browser restart, **Reopen** asks for 
 A link can name the board to open:
 
 ```
-https://pierre-mike.github.io/claude-canvas/#folder=slice-design&file=board.canvas
+https://pierre-mike.github.io/claude-canvas/#folder=~/Github/slice-design&file=board.canvas
 ```
 
-- `folder` is the name of the folder, not its path.
+- `folder` is the path of the folder from your home folder, starting with `~/`. The page shows it so you know where to look, but the browser can't jump there. The folder's name alone also works.
 - `file` is the path of the `.canvas` file inside that folder, for example `boards/plan.canvas`.
 - Encode special characters the way `encodeURIComponent` does: a space is `%20` and a plus sign is `%2B`.
 
